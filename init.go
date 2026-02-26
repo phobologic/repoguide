@@ -82,112 +82,51 @@ Flags:
 func generateSection() string {
 	body := `## repoguide — Repository Map
 
-Run ` + "`repoguide`" + ` via the Bash tool at the start of any task. It produces a ranked
-map of files, symbols, and dependencies that replaces the need for broad initial
-exploration.
+Run ` + "`repoguide`" + ` at the start of any task for a PageRank-ordered map of files,
+symbols, and deps. Output is cached automatically to ` + "`.repoguide-cache`" + ` in the
+repo root (add it to ` + "`.gitignore`" + `). Skip if the command fails.
 
-**Availability:** Run ` + "`repoguide --cache .repoguide-cache`" + ` directly. If the
-command fails (not installed or no supported files found), skip using the output
-and proceed without it. Place ` + "`.repoguide-cache`" + ` at the project root and add it
-to ` + "`.gitignore`" + `.
+**Initial run — choose based on codebase size:**
+- Small repos (<20 files): ` + "`repoguide`" + ` — full map (files + symbols + deps + calls)
+- Larger repos: ` + "`repoguide --brief`" + ` — files table only (~2KB, always fits in context)
 
-**When to run it:** Run it directly via Bash before launching any subagents —
-even in plan mode, where it counts as a permitted read-only action. Do not send
-Explore agents to discover structure that repoguide already provides.
-
-**Sharing with subagents:** If subagents are needed after running repoguide,
-include the ranked file list and relevant symbols in their prompt so they do not
-re-explore what you already have.
+For repos over ~20 files, the full output typically exceeds Claude Code's display
+limit. **That's fine** — the ` + "`files`" + ` table is the key deliverable from the initial
+run. Read top files in ranked order. Then use focused queries for depth.
 
 **Run it:**
 ` + "```" + `bash
-repoguide                                    # current directory, all languages
-repoguide /path/to/repo                      # explicit path
+repoguide                                    # full map (cached to .repoguide-cache)
+repoguide --brief                            # files table only, always compact
+repoguide -n 20                              # top 20 files
 repoguide -l go,typescript                   # filter by language
-repoguide -n 20                              # limit to top 20 files (large repos)
-repoguide --cache .repoguide-cache           # cache output (fast on repeat runs)
-repoguide --cache .repoguide-cache /repo     # cache + explicit path
-
-repoguide --with-tests                       # include test files (excluded by default)
-repoguide --symbol BuildGraph                # focused: symbol + its callers/callees
-repoguide --symbol RepoMap --members         # focused: symbol + its fields/methods
-repoguide --file internal/auth               # focused: symbols and deps for a path
-repoguide --symbol Handle --file server      # focused: combine filters (AND)
+repoguide --cache /tmp/myrepo.cache          # override default cache location
+repoguide --with-tests                       # include test files
+repoguide --symbol BuildGraph                # callsites + callees for a symbol
+repoguide --symbol RepoMap --members         # struct fields + methods
+repoguide --file internal/auth               # all symbols + deps for a path
+repoguide --symbol Handle --file server      # combine filters (AND)
 ` + "```" + `
 
-**Caching:** Filter flags (` + "`--symbol`" + `, ` + "`--file`" + `) bypass the cache read
-but the full output is still written to cache, so subsequent full runs stay fast.
+All flags: ` + "`repoguide --help`" + `
 
-**All flags:** ` + "`repoguide --help`" + `
+**During implementation — use focused queries instead of grep:**
 
-**How to use the output — two phases:**
+1. **About to grep an exported name? Run ` + "`repoguide --symbol <name>`" + ` first.**
+   Returns definition location + every callsite (file+line). Feed those line numbers
+   to ` + "`Read(offset=N, limit=10)`" + `. Fall back to Grep only for unexported names or
+   string literals. **Never pipe ` + "`--symbol`" + `/` + "`--file`" + ` output through ` + "`head`" + ` or ` + "`tail`" + `.**
 
-**Phase 1 — run once at session start.** The full map orients you to the codebase.
-Read the ` + "`files`" + ` table top-to-bottom: PageRank order shows which files are most
-central. Start reading there, not from directory listings or arbitrary guesses.
+2. **To understand a struct/class shape:** ` + "`repoguide --symbol <TypeName> --members`" + `
+   returns all fields + methods with exact line numbers.
 
-**Phase 2 — run ` + "`--symbol`" + ` or ` + "`--file`" + ` for specific mid-task lookups** (rules 2–7
-below). These bypass the cache read but write back to it, so full runs stay fast.
+3. **To find all dependents of a module:** ` + "`repoguide --file <path>`" + ` lists every
+   importer. Use before "I'm replacing X — who depends on it?"
 
-**Rules:**
+4. **Re-run after large structural changes** (new files, restructured imports).
 
-1. **Read files in ranked order.** The ` + "`files`" + ` table is sorted by PageRank
-   (most central first). Do not start from directory listings.
-
-2. **Before running Grep to find where an exported name is used, run
-   ` + "`repoguide --symbol <name>`" + ` first.** If the name is indexed, ` + "`--symbol`" + `
-   returns structured file+line data you can feed directly to
-   ` + "`Read(offset=N, limit=10)`" + `. Fall back to Grep only if ` + "`--symbol`" + ` returns no
-   results or the name is unexported/not a definition. **Never pipe
-   ` + "`--symbol`" + ` or ` + "`--file`" + ` output through ` + "`head`" + ` or ` + "`tail`" + `** — the complete
-   output is the value; truncating it loses callsites.
-
-3. **` + "`--symbol`" + ` returns call sites AND import sites for a name.** The ` + "`callsites`" + `
-   table includes every function-call occurrence (` + "`caller`" + ` = calling function) and
-   every file-level import (` + "`caller`" + ` = ` + "`<import>`" + `), each with exact file+line.
-   The ` + "`dependencies`" + ` table shows which files import the file that defines the
-   symbol. Together these answer both "who calls this?" and "who imports this?".
-   Use the line numbers directly with ` + "`Read(offset=N, limit=10)`" + ` rather than
-   scanning raw Grep output.
-
-4. **To understand the shape of a class, struct, or interface, use
-   ` + "`repoguide --symbol <TypeName> --members`" + `.** The output includes a ` + "`members`" + `
-   table listing all fields and methods with exact line numbers and type signatures.
-   Use those line numbers with ` + "`Read(offset=N, limit=5)`" + ` to read just the members
-   you care about, rather than reading the whole file.
-
-5. **For member-level lookups (fields or methods on a specific type), use
-   ` + "`repoguide --symbol TypeName.member --members`" + ` or
-   ` + "`repoguide --symbol member_name --members`" + ` as a first pass.** The dotted
-   form finds a specific member; the plain name falls back to searching all
-   member names if no top-level definition matches. Fall back to Grep only if
-   the member is not found — e.g., it is private/unexported or defined dynamically.
-
-6. **To find all files that depend on a module or path, use ` + "`--file <path>`" + `.** The
-   ` + "`dependencies`" + ` table in the output lists every importer: ` + "`source`" + ` imports
-   ` + "`target`" + `. Example: ` + "`repoguide --file loom/ai/stubs`" + ` shows every file that
-   imports from that module. Use this for "I'm replacing X — who depends on it?"
-   instead of Grep.
-
-7. **Use the ` + "`callsites`" + ` table for precise file navigation.** Focused queries
-   (` + "`--symbol`" + ` or ` + "`--file`" + `) include a ` + "`callsites[N]{caller,callee,file,line}`" + ` table
-   with the exact line of every call occurrence. Use those line numbers for
-   ` + "`Read(offset=N, limit=10)`" + ` instead of scanning from a rough offset.
-
-8. **Use the ` + "`symbols`" + ` table as a lookup index, not a scanning surface.** It
-   lists every exported definition with file and line. Look up a name you already
-   know — don't scroll through it searching for something.
-
-9. **Use ` + "`--file`" + ` when focused on a subsystem.** ` + "`repoguide --file internal/auth`" + `
-   gives all symbols and dependencies for that path without full-map noise.
-   Combine with ` + "`--symbol`" + ` (AND semantics) when a name appears across packages.
-
-10. **Fall back to Grep for: string literal searches, unexported names (repoguide
-    only indexes exported definitions), or searching within a file you've already
-    identified.**
-
-11. **Re-run after large structural changes.** The map is a snapshot. If you've
-    added new files or significantly restructured imports, re-run to refresh it.`
+**Subagents:** Include the ranked file list in subagent prompts. Do not send
+Explore agents to discover structure repoguide already provides.`
 
 	return sentinelStart + "\n" + body + "\n" + sentinelEnd
 }

@@ -463,6 +463,131 @@ func TestRunFullMapNoCallSites(t *testing.T) {
 	}
 }
 
+func TestRunBrief(t *testing.T) {
+	t.Parallel()
+	dir := createSampleRepo(t)
+
+	var stdout, stderr bytes.Buffer
+	err := run([]string{"--brief", "--no-cache", dir}, &stdout, &stderr)
+	if err != nil {
+		t.Fatalf("run: %v\nstderr: %s", err, stderr.String())
+	}
+
+	out := stdout.String()
+
+	// Brief header and files table should appear.
+	if !strings.Contains(out, "# Repository Map (brief") {
+		t.Error("missing brief header")
+	}
+	if !strings.Contains(out, "files[2]") {
+		t.Errorf("expected files table:\n%s", out)
+	}
+	if !strings.Contains(out, "models.py") {
+		t.Error("missing models.py")
+	}
+
+	// Symbols, deps, calls must not appear.
+	if strings.Contains(out, "symbols[") {
+		t.Errorf("--brief should not include symbols table:\n%s", out)
+	}
+	if strings.Contains(out, "dependencies[") {
+		t.Errorf("--brief should not include dependencies table:\n%s", out)
+	}
+	if strings.Contains(out, "calls[") {
+		t.Errorf("--brief should not include calls table:\n%s", out)
+	}
+}
+
+func TestRunBriefCacheHit(t *testing.T) {
+	t.Parallel()
+	dir := createSampleRepo(t)
+	cachePath := filepath.Join(t.TempDir(), "test.cache")
+
+	// Populate cache with a full run.
+	if err := run([]string{"--cache", cachePath, dir}, &bytes.Buffer{}, &bytes.Buffer{}); err != nil {
+		t.Fatalf("full run: %v", err)
+	}
+
+	// Brief run using the cache: should extract only files table.
+	var stdout bytes.Buffer
+	if err := run([]string{"--brief", "--cache", cachePath, dir}, &stdout, &bytes.Buffer{}); err != nil {
+		t.Fatalf("brief run: %v", err)
+	}
+
+	out := stdout.String()
+	if !strings.Contains(out, "files[2]") {
+		t.Errorf("expected files table:\n%s", out)
+	}
+	if strings.Contains(out, "symbols[") {
+		t.Errorf("brief from cache should not include symbols:\n%s", out)
+	}
+}
+
+func TestRunBriefDoesNotWriteCache(t *testing.T) {
+	t.Parallel()
+	dir := createSampleRepo(t)
+	cachePath := filepath.Join(t.TempDir(), "brief.cache")
+
+	// Brief run should not write cache.
+	if err := run([]string{"--brief", "--cache", cachePath, dir}, &bytes.Buffer{}, &bytes.Buffer{}); err != nil {
+		t.Fatalf("run: %v", err)
+	}
+	if _, err := os.Stat(cachePath); err == nil {
+		t.Error("--brief should not write cache")
+	}
+}
+
+func TestRunDefaultCache(t *testing.T) {
+	t.Parallel()
+	dir := createSampleRepo(t)
+
+	// Default run should write .repoguide-cache in the repo root.
+	if err := run([]string{dir}, &bytes.Buffer{}, &bytes.Buffer{}); err != nil {
+		t.Fatalf("run: %v", err)
+	}
+
+	cachePath := filepath.Join(dir, ".repoguide-cache")
+	if _, err := os.Stat(cachePath); err != nil {
+		t.Errorf("default cache not written at %s: %v", cachePath, err)
+	}
+}
+
+func TestRunNoCache(t *testing.T) {
+	t.Parallel()
+	dir := createSampleRepo(t)
+
+	// --no-cache should suppress default cache creation.
+	if err := run([]string{"--no-cache", dir}, &bytes.Buffer{}, &bytes.Buffer{}); err != nil {
+		t.Fatalf("run: %v", err)
+	}
+
+	cachePath := filepath.Join(dir, ".repoguide-cache")
+	if _, err := os.Stat(cachePath); err == nil {
+		t.Error("--no-cache should not write any cache file")
+	}
+}
+
+func TestRunSummaryScalar(t *testing.T) {
+	t.Parallel()
+	dir := createSampleRepo(t)
+
+	var stdout bytes.Buffer
+	if err := run([]string{"--no-cache", dir}, &stdout, &bytes.Buffer{}); err != nil {
+		t.Fatalf("run: %v", err)
+	}
+
+	out := stdout.String()
+	if !strings.Contains(out, "summary:") {
+		t.Errorf("full output should include summary scalar:\n%s", out)
+	}
+	// summary should appear before the files table.
+	summaryIdx := strings.Index(out, "summary:")
+	filesIdx := strings.Index(out, "files[")
+	if summaryIdx > filesIdx {
+		t.Errorf("summary scalar should appear before files table")
+	}
+}
+
 func TestReorderArgs(t *testing.T) {
 	t.Parallel()
 

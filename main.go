@@ -49,9 +49,11 @@ func run(args []string, stdout, stderr io.Writer) error {
 		maxFiles     int
 		langs        string
 		cachePath    string
+		noCache      bool
 		maxFileSize  int
 		showVersion  bool
 		raw          bool
+		brief        bool
 		withTests    bool
 		withMembers  bool
 		symbolFilter string
@@ -62,11 +64,13 @@ func run(args []string, stdout, stderr io.Writer) error {
 	fs.IntVar(&maxFiles, "max-files", 0, "maximum number of files to include")
 	fs.StringVar(&langs, "l", "", "comma-separated languages to include")
 	fs.StringVar(&langs, "langs", "", "comma-separated languages to include")
-	fs.StringVar(&cachePath, "cache", "", "cache output to `file` (add to .gitignore if used)")
+	fs.StringVar(&cachePath, "cache", "", "cache output to `file` (default: .repoguide-cache in repo root)")
+	fs.BoolVar(&noCache, "no-cache", false, "disable caching")
 	fs.IntVar(&maxFileSize, "max-file-size", defaultMaxFileSize, "skip files larger than `bytes`")
 	fs.BoolVar(&showVersion, "V", false, "show version and exit")
 	fs.BoolVar(&showVersion, "version", false, "show version and exit")
 	fs.BoolVar(&raw, "raw", false, "output raw TOON without agent context header")
+	fs.BoolVar(&brief, "brief", false, "output files table only (compact, always fits in context)")
 	fs.BoolVar(&withTests, "with-tests", false, "include test files in output (excluded by default)")
 	fs.BoolVar(&withMembers, "members", false, "include member fields/methods for matched class symbols (use with --symbol)")
 	fs.StringVar(&symbolFilter, "symbol", "", "filter output to symbols matching this `substring` (case-insensitive)")
@@ -80,7 +84,8 @@ Generate a repository map in TOON format for use with Claude Code and other AI
 coding assistants. Analyzes source files and produces a ranked list of files,
 exported symbols, cross-file dependencies, and call graph edges.
 
-path defaults to the current directory.
+path defaults to the current directory. Output is cached to .repoguide-cache in
+the repo root by default (use --no-cache to disable; --cache to change location).
 
 Subcommands:
   init    write a repoguide usage section to a CLAUDE.md file
@@ -91,7 +96,7 @@ Examples:
   repoguide /path/to/repo                    explicit path
   repoguide -l go,typescript                 filter by language
   repoguide -n 20                            top 20 files (large repos)
-  repoguide --cache .repoguide-cache         cache output for faster re-runs
+  repoguide --brief                          files table only (compact, fits in context)
   repoguide init                             add repoguide section to ./CLAUDE.md
 
   repoguide --with-tests                     include test files (excluded by default)
@@ -167,6 +172,11 @@ Flags:
 		return fmt.Errorf("no parseable files found (all files are test files; use --with-tests to include them)")
 	}
 
+	// Set default cache path unless explicitly disabled or overridden.
+	if cachePath == "" && !noCache {
+		cachePath = filepath.Join(root, ".repoguide-cache")
+	}
+
 	// Check cache freshness (skip when filter flags are active).
 	// --with-tests bypasses the cache so it never overwrites the default
 	// (test-excluded) cache with test-included output.
@@ -175,7 +185,11 @@ Flags:
 	if !filterActive && cachePath != "" && cacheIsFresh(cachePath, root, files) {
 		data, err := os.ReadFile(cachePath)
 		if err == nil {
-			writeOutput(stdout, strings.TrimRight(string(data), "\n"), raw, withTests, focused)
+			toonData := strings.TrimRight(string(data), "\n")
+			if brief {
+				toonData = briefFromTOON(toonData)
+			}
+			writeOutput(stdout, toonData, raw, withTests, focused, brief)
 			return nil
 		}
 	}
@@ -222,16 +236,16 @@ Flags:
 	}
 
 	// Encode to TOON
-	output := toon.Encode(rm, focused)
+	output := toon.Encode(rm, focused, brief)
 
-	// Write cache (skip when filter flags are active — filtered output must not
-	// overwrite the full-map cache).
-	if cachePath != "" && !filterActive {
+	// Write cache (skip when filter flags are active or brief — filtered/brief
+	// output must not overwrite the full-map cache).
+	if cachePath != "" && !filterActive && !brief {
 		_ = os.MkdirAll(filepath.Dir(cachePath), 0o755)
 		_ = os.WriteFile(cachePath, []byte(output+"\n"), 0o644)
 	}
 
-	writeOutput(stdout, output, raw, withTests, focused)
+	writeOutput(stdout, output, raw, withTests, focused, brief)
 	return nil
 }
 
@@ -380,6 +394,35 @@ var flagsWithValue = map[string]bool{
 	"-max-file-size": true, "--max-file-size": true,
 	"-symbol": true, "--symbol": true,
 	"-file": true, "--file": true,
+}
+
+// briefFromTOON extracts only the scalars (repo, root, summary) and files table
+// from a full TOON document, producing compact --brief output from a cache hit.
+func briefFromTOON(toon string) string {
+	lines := strings.Split(toon, "\n")
+	var result []string
+	inFiles := false
+outer:
+	for _, line := range lines {
+		switch {
+		case strings.HasPrefix(line, "repo:"),
+			strings.HasPrefix(line, "root:"),
+			strings.HasPrefix(line, "summary:"):
+			result = append(result, line)
+		case strings.HasPrefix(line, "files["):
+			inFiles = true
+			result = append(result, line)
+		default:
+			if inFiles {
+				if strings.HasPrefix(line, "  ") {
+					result = append(result, line)
+				} else {
+					break outer
+				}
+			}
+		}
+	}
+	return strings.Join(result, "\n")
 }
 
 // reorderArgs moves positional arguments after all flags so Go's flag package

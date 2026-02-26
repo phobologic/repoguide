@@ -83,13 +83,22 @@ const headerFocused = `# Focused query — callers, callsites, and dependencies
 
 ---`
 
+const headerBrief = `# Repository Map (brief — files only)
+
+Use ` + "`repoguide --symbol <name>`" + ` or ` + "`repoguide --file <path>`" + ` for symbols, callsites, and deps.
+
+---`
+
 // writeOutput writes the TOON data to w, prepending the agent context header
 // unless raw is true. focused selects the compact header for --symbol / --file
-// queries; withTests selects the test-inclusive header variant.
-func writeOutput(w io.Writer, toonData string, raw, withTests, focused bool) {
+// queries; brief selects the brief-mode header; withTests selects the
+// test-inclusive header variant.
+func writeOutput(w io.Writer, toonData string, raw, withTests, focused, brief bool) {
 	if !raw {
 		var h string
 		switch {
+		case brief:
+			h = headerBrief
 		case focused:
 			h = headerFocused
 		case withTests:

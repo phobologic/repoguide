@@ -105,9 +105,9 @@ func TestEncode(t *testing.T) {
 		},
 	}
 
-	got := Encode(rm, false)
+	got := Encode(rm, false, false)
 
-	// Verify structure
+	// Verify structure — summary: scalar is inserted at line 2.
 	lines := strings.Split(got, "\n")
 	if lines[0] != "repo: myrepo" {
 		t.Errorf("line 0: got %q", lines[0])
@@ -115,30 +115,33 @@ func TestEncode(t *testing.T) {
 	if lines[1] != "root: myrepo" {
 		t.Errorf("line 1: got %q", lines[1])
 	}
-	if lines[2] != "files[2]{path,language,rank}:" {
+	if lines[2] != "summary: 2 files, 2 symbols" {
 		t.Errorf("line 2: got %q", lines[2])
 	}
-	if lines[3] != "  src/main.py,python,0.7500" {
+	if lines[3] != "files[2]{path,language,rank}:" {
 		t.Errorf("line 3: got %q", lines[3])
 	}
-	if lines[4] != "  src/util.py,python,0.2500" {
+	if lines[4] != "  src/main.py,python,0.7500" {
 		t.Errorf("line 4: got %q", lines[4])
 	}
-	// symbols should only include definitions (2 total, not the reference)
-	if lines[5] != "symbols[2]{file,name,kind,line,signature}:" {
+	if lines[5] != "  src/util.py,python,0.2500" {
 		t.Errorf("line 5: got %q", lines[5])
 	}
-	if lines[6] != "  src/main.py,main,function,1,main()" {
+	// symbols should only include definitions (2 total, not the reference)
+	if lines[6] != "symbols[2]{file,name,kind,line,signature}:" {
 		t.Errorf("line 6: got %q", lines[6])
 	}
-	if lines[7] != "  src/util.py,helper,function,1,helper(x)" {
+	if lines[7] != "  src/main.py,main,function,1,main()" {
 		t.Errorf("line 7: got %q", lines[7])
 	}
-	if lines[8] != "dependencies[1]{source,target,symbols}:" {
+	if lines[8] != "  src/util.py,helper,function,1,helper(x)" {
 		t.Errorf("line 8: got %q", lines[8])
 	}
-	if lines[9] != "  src/main.py,src/util.py,helper" {
+	if lines[9] != "dependencies[1]{source,target,symbols}:" {
 		t.Errorf("line 9: got %q", lines[9])
+	}
+	if lines[10] != "  src/main.py,src/util.py,helper" {
+		t.Errorf("line 10: got %q", lines[10])
 	}
 }
 
@@ -150,7 +153,7 @@ func TestEncodeEmpty(t *testing.T) {
 		Root:     "empty",
 	}
 
-	got := Encode(rm, false)
+	got := Encode(rm, false, false)
 	if !strings.Contains(got, "files[0]{path,language,rank}:") {
 		t.Errorf("expected empty files section, got:\n%s", got)
 	}
@@ -174,7 +177,7 @@ func TestEncodeCallEdges(t *testing.T) {
 		},
 	}
 
-	got := Encode(rm, false)
+	got := Encode(rm, false, false)
 	if !strings.Contains(got, "calls[2]{caller,callee}:") {
 		t.Errorf("missing calls header:\n%s", got)
 	}
@@ -205,7 +208,7 @@ func TestEncodeCallSites(t *testing.T) {
 		},
 	}
 
-	got := Encode(rm, false)
+	got := Encode(rm, false, false)
 	if !strings.Contains(got, "callsites[2]{caller,callee,file,line}:") {
 		t.Errorf("missing callsites header:\n%s", got)
 	}
@@ -237,7 +240,7 @@ func TestEncodeMembers(t *testing.T) {
 	}
 
 	// Focused mode: members appear before symbols.
-	got := Encode(rm, true)
+	got := Encode(rm, true, false)
 	membersIdx := strings.Index(got, "members[2]")
 	symbolsIdx := strings.Index(got, "symbols[1]")
 	if membersIdx < 0 {
@@ -261,14 +264,14 @@ func TestEncodeMembers(t *testing.T) {
 	}
 
 	// Non-focused mode: members table still appears (at end).
-	got2 := Encode(rm, false)
+	got2 := Encode(rm, false, false)
 	if !strings.Contains(got2, "members[2]{name,kind,line,signature}:") {
 		t.Errorf("members table missing in non-focused mode:\n%s", got2)
 	}
 
 	// No members: table must not appear.
 	rm2 := &model.RepoMap{RepoName: "r", Root: "r"}
-	got3 := Encode(rm2, true)
+	got3 := Encode(rm2, true, false)
 	if strings.Contains(got3, "members") {
 		t.Errorf("members table should not appear when Members is empty:\n%s", got3)
 	}

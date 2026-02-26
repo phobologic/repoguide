@@ -23,11 +23,24 @@ var (
 // When focused is true (--symbol or --file query), callsites are emitted
 // immediately after files so truncation cuts noise rather than the primary
 // deliverable.
-func Encode(rm *model.RepoMap, focused bool) string {
+// When brief is true (--brief), only the files table is emitted — no symbols,
+// deps, or calls. Produces a compact output (~2-4KB) that always fits in context.
+func Encode(rm *model.RepoMap, focused, brief bool) string {
 	var parts []string
 
 	parts = append(parts, fmt.Sprintf("repo: %s", encodeValue(rm.RepoName)))
 	parts = append(parts, fmt.Sprintf("root: %s", encodeValue(rm.Root)))
+
+	// Count exported symbols for the summary scalar.
+	var symCount int
+	for i := range rm.Files {
+		for j := range rm.Files[i].Tags {
+			if rm.Files[i].Tags[j].Kind == model.Definition {
+				symCount++
+			}
+		}
+	}
+	parts = append(parts, fmt.Sprintf("summary: %d files, %d symbols", len(rm.Files), symCount))
 
 	var fileRows [][]string
 	for i := range rm.Files {
@@ -39,6 +52,11 @@ func Encode(rm *model.RepoMap, focused bool) string {
 		})
 	}
 	parts = append(parts, formatTabular("files", []string{"path", "language", "rank"}, fileRows))
+
+	// Brief mode: files table only — return early.
+	if brief {
+		return strings.Join(parts, "\n")
+	}
 
 	// In focused mode, callsites and members come before symbols — they are the
 	// primary deliverables and must survive truncation.
